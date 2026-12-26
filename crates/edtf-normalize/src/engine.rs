@@ -409,6 +409,22 @@ where
         .map(|&(_, meaning)| (meaning, rest))
 }
 
+/// The table row `tokens` end with: its meaning, and what precedes it.
+fn trailing_row<'list, 'text, M>(
+    tokens: &'list [Token<'text>],
+    table: &[(&[&str], M)],
+    stops: Stops,
+) -> Option<(M, &'list [Token<'text>])>
+where
+    M: Copy,
+{
+    let (rest, last) = last_word(tokens)?;
+    table
+        .iter()
+        .find(|(row, _)| last.is_row(row, stops))
+        .map(|&(_, meaning)| (meaning, rest))
+}
+
 // ---------------------------------------------------------------------------
 // Eras
 
@@ -418,11 +434,7 @@ fn split_era<'list, 'text>(
     tokens: &'list [Token<'text>],
     lang: &Lang,
 ) -> Option<(bool, &'list [Token<'text>])> {
-    let (rest, last) = last_word(tokens)?;
-    lang.eras
-        .iter()
-        .find(|(row, _)| last.is_row(row, Stops::Ignored))
-        .map(|&(_, bc)| (bc, rest))
+    trailing_row(tokens, lang.eras, Stops::Ignored)
 }
 
 // ---------------------------------------------------------------------------
@@ -972,7 +984,10 @@ fn combine(
 }
 
 /// Before and after (N8): six meanings, one per row of the language's
-/// `open_phrases` table.
+/// `open_phrases` table, read before the operand, and of its
+/// `open_postfixes` table, read after it. A text may start with a row and
+/// end with one ("с 1914 по 1918 или позже", where "с" opens the range): it
+/// is read under each, and every reading is reported.
 ///
 /// Strictly before and after, and on or before and after, are one-of sets
 /// (ISO 8601-2 6.3 a, b); "until" and "since" state a period, an open
@@ -987,19 +1002,28 @@ fn parse_open(
     opts: Options,
     lang: &Lang,
 ) -> Result<Option<Reading>, TooManyReadings> {
-    let Some((open, rest)) = leading_row(tokens, lang.open_phrases) else {
-        return Ok(None);
+    let phrases = [
+        leading_row(tokens, lang.open_phrases),
+        trailing_row(tokens, lang.open_postfixes, Stops::EndIgnored),
+    ];
+    let under = |(open, rest)| {
+        let (inner, q) = strip_qualifiers(rest, lang);
+        let Some(operand) = parse_operand(inner, opts, lang)? else {
+            return Ok(None);
+        };
+        combine([operand], |parts| {
+            let [mut c] = <[Candidate; 1]>::try_from(parts).ok()?;
+            c.expr = open_expr(open, &c.expr, q)?;
+            c.notes.push(Note::BeforeAfter);
+            Some(vec![c])
+        })
     };
-    let (inner, q) = strip_qualifiers(rest, lang);
-    let Some(operand) = parse_operand(inner, opts, lang)? else {
-        return Ok(None);
-    };
-    combine([operand], |parts| {
-        let [mut c] = <[Candidate; 1]>::try_from(parts).ok()?;
-        c.expr = open_expr(open, &c.expr, q)?;
-        c.notes.push(Note::BeforeAfter);
-        Some(vec![c])
-    })
+    let readings: Vec<Reading> = phrases
+        .into_iter()
+        .flatten()
+        .filter_map(|phrase| under(phrase).transpose())
+        .collect::<Result<_, _>>()?;
+    Ok((!readings.is_empty()).then(|| readings.concat()))
 }
 
 /// An operand's first and last date, and whether it is one date.
@@ -1157,7 +1181,8 @@ fn cut(bound: BoundDate, like: &Date, q: Qualifier) -> Option<Date> {
     )
 }
 
-/// `tokens` cut at every "or".
+/// `tokens` cut at every "or" that is a word of its own: one inside a
+/// before/after phrase is part of that phrase's token (N14).
 fn or_texts<'list, 'text>(
     tokens: &'list [Token<'text>],
     lang: &Lang,
@@ -1177,13 +1202,14 @@ fn or_texts<'list, 'text>(
 
 /// "1863 or 1864 or 1865" → `[1863,1864,1865]`, ISO's one-of set (N14).
 ///
-/// Every "or" separates whole alternatives, each read as a whole input
-/// would be. Qualifiers, the whole input's `outer` included, and a stated
-/// year scoping the year-less ones (N16) apply before the set is built.
-/// An alternative with several readings gives one set per combination, and
-/// more combinations than can be listed refuse the input (N19). When an
-/// alternative is a period, a datetime or an all-members set, no single
-/// expression exists and each alternative is reported as a reading.
+/// Every "or" outside a before/after phrase separates whole alternatives,
+/// each read as a whole input would be. Qualifiers, the whole input's
+/// `outer` included, and a stated year scoping the year-less ones (N16)
+/// apply before the set is built. An alternative with several readings
+/// gives one set per combination, and more combinations than can be listed
+/// refuse the input (N19). When an alternative is a period, a datetime or an
+/// all-members set, no single expression exists and each alternative is
+/// reported as a reading.
 fn parse_or(
     tokens: &[Token<'_>],
     opts: Options,
