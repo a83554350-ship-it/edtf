@@ -444,9 +444,14 @@ mod tests {
             "../../../tests/fixtures/outputs/normalize-refused.jsonl"
         ));
         for line in read.iter().chain(&refused) {
-            let mut options = line.get("options").cloned().unwrap_or_else(|| json!({}));
-            options["language"] = Value::from(field(line, "lang"));
-            let summary = normalize_summary(field(line, "input"), Some(&options.to_string()));
+            let mut chosen = line
+                .get("options")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            chosen.insert("language".to_owned(), Value::from(field(line, "lang")));
+            let options = Value::from(chosen).to_string();
+            let summary = normalize_summary(field(line, "input"), Some(&options));
             let (key, printed) = match summary.expect("valid options") {
                 edtf_normalize::Summary::Normalized { edtf, level, notes } => (
                     "out",

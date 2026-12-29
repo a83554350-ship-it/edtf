@@ -6,18 +6,38 @@
     { "language": "en", "input": "12/31/1985" },
     { "language": "en", "input": "04/04/1985" },
     { "language": "en", "input": "12/04/1985" },
-    { "language": "en", "input": "12/04/1985", "options": { "numericOrder": "dayFirst" } },
-    { "language": "en", "input": "12/04/1985", "options": { "numericOrder": "monthFirst" } },
+    {
+      "language": "en",
+      "input": "12/04/1985",
+      "options": { "numericOrder": "dayFirst" }
+    },
+    {
+      "language": "en",
+      "input": "12/04/1985",
+      "options": { "numericOrder": "monthFirst" }
+    },
     { "language": "ru", "input": "31.12.1985" },
     { "language": "ru", "input": "04.04.1985" },
-    { "language": "ru", "input": "12.04.1985", "options": { "numericOrder": "monthFirst" } },
+    {
+      "language": "ru",
+      "input": "12.04.1985",
+      "options": { "numericOrder": "monthFirst" }
+    },
     { "language": "en", "input": "1914-18" },
     { "language": "en", "input": "1914 to 18" },
     { "language": "ru", "input": "1914–18 гг." },
     { "language": "en", "input": "1914-21" },
     { "language": "ru", "input": "1914-21" },
-    { "language": "en", "input": "the 80s", "options": { "defaultCentury": 1900 } },
-    { "language": "ru", "input": "80-е годы", "options": { "defaultCentury": 1900 } },
+    {
+      "language": "en",
+      "input": "the 80s",
+      "options": { "defaultCentury": 1900 }
+    },
+    {
+      "language": "ru",
+      "input": "80-е годы",
+      "options": { "defaultCentury": 1900 }
+    },
     { "language": "en", "input": "80s 19th century" },
     { "language": "ru", "input": "80-е годы XIX века" },
     { "language": "en", "input": "198x" },
@@ -31,6 +51,9 @@
     { "language": "ru", "input": "II век до н. э." },
     { "language": "en", "input": "February 30, 1985" },
     { "language": "ru", "input": "30 февраля 1985" },
-    { "language": "en", "input": "80s or 80s or 80s or 80s or 80s or 80s or 80s" }
+    {
+      "language": "en",
+      "input": "80s or 80s or 80s or 80s or 80s or 80s or 80s"
+    }
   ]
 }
