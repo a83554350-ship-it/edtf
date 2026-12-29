@@ -50,7 +50,7 @@ use crate::{
         DASHES, HYPHENS, Kind, Stops, Token, edtf, first_word, last_word, lex, trimmed, words,
     },
     normalize_with,
-    tables::{Lang, lang_for},
+    tables::{Lang, Open, lang_for},
 };
 
 #[cfg(test)]
@@ -207,9 +207,8 @@ const fn endpoint_date(endpoint: IntervalEndpoint) -> Option<Date> {
 
 /// What the language's range forms write before their left side and between
 /// their sides: each range pair, and each range sign, unspaced and spaced.
-fn range_templates(lang: &Lang) -> Vec<[String; 2]> {
-    let mut templates: Vec<[String; 2]> = lang
-        .range_pairs
+fn range_templates(pairs: &[(Option<&str>, &str)]) -> Vec<[String; 2]> {
+    let mut templates: Vec<[String; 2]> = pairs
         .iter()
         .map(|&(lead, sep)| {
             let before = lead.map(|word| format!("{word} ")).unwrap_or_default();
@@ -227,10 +226,15 @@ fn range_templates(lang: &Lang) -> Vec<[String; 2]> {
 /// language, and each range sign, unspaced and spaced.
 #[must_use]
 pub fn range_forms(left: &str, right: &str, language: Language) -> Vec<String> {
-    range_templates(lang_for(language))
+    range_templates(lang_for(language).range_pairs)
         .into_iter()
         .map(|[before, between]| format!("{before}{left}{between}{right}"))
         .collect()
+}
+
+/// "`left` or `right`", with the "or" word `word`.
+fn or_form(left: &str, word: &str, right: &str) -> String {
+    format!("{left} {word} {right}")
 }
 
 /// "`left` or `right`", once per "or" word of the language.
@@ -239,7 +243,7 @@ pub fn or_forms(left: &str, right: &str, language: Language) -> Vec<String> {
     lang_for(language)
         .or_words
         .iter()
-        .map(|word| format!("{left} {word} {right}"))
+        .map(|word| or_form(left, word, right))
         .collect()
 }
 
@@ -252,8 +256,9 @@ struct OpenTemplate {
     /// The phrase its answers are held to: its own, when it is read before
     /// its operand. For one read after it, the first phrase of the same
     /// meaning that is read before ("on or after"): held to itself, a row
-    /// with the wrong meaning would pass.
-    held_to: String,
+    /// with the wrong meaning would pass. `None` where the language has no
+    /// such phrase.
+    held_to: Option<String>,
 }
 
 impl OpenTemplate {
@@ -269,22 +274,19 @@ impl OpenTemplate {
 
 /// Every before/after row of the language: the phrases read before their
 /// operand, then those read after it (N8).
-fn open_templates(lang: &Lang) -> Vec<OpenTemplate> {
-    let before = lang.open_phrases.iter().map(|&(row, _)| OpenTemplate {
+fn open_templates(phrases: &[(&[&str], Open)], postfixes: &[(&[&str], Open)]) -> Vec<OpenTemplate> {
+    let before = phrases.iter().map(|&(row, _)| OpenTemplate {
         phrase: row.join(" "),
         after: false,
-        held_to: row.join(" "),
+        held_to: Some(row.join(" ")),
     });
-    let after = lang.open_postfixes.iter().filter_map(|&(row, meaning)| {
-        let (same, _) = lang
-            .open_phrases
+    let after = postfixes.iter().map(|&(row, meaning)| OpenTemplate {
+        phrase: row.join(" "),
+        after: true,
+        held_to: phrases
             .iter()
-            .find(|phrase| phrase.1 == meaning)?;
-        Some(OpenTemplate {
-            phrase: row.join(" "),
-            after: true,
-            held_to: same.join(" "),
-        })
+            .find(|phrase| phrase.1 == meaning)
+            .map(|phrase| phrase.0.join(" ")),
     });
     before.chain(after).collect()
 }
@@ -292,7 +294,8 @@ fn open_templates(lang: &Lang) -> Vec<OpenTemplate> {
 /// `operand` with each before/after phrase of the language.
 #[must_use]
 pub fn open_forms(operand: &str, language: Language) -> Vec<String> {
-    open_templates(lang_for(language))
+    let lang = lang_for(language);
+    open_templates(lang.open_phrases, lang.open_postfixes)
         .into_iter()
         .map(|template| template.parts(operand).concat())
         .collect()
@@ -321,17 +324,6 @@ where
             let row = given.into();
             let inputs = forms(&row);
             RowInputs { row, inputs }
-        })
-        .collect()
-}
-
-/// Each of `rows` with its own one of `forms`, which are in the rows' order.
-fn row_forms(rows: impl IntoIterator<Item = String>, forms: Vec<String>) -> Vec<RowInputs> {
-    rows.into_iter()
-        .zip(forms)
-        .map(|(row, form)| RowInputs {
-            row,
-            inputs: vec![form],
         })
         .collect()
 }
@@ -369,19 +361,6 @@ fn letter_inputs(letters: &[(char, char)]) -> Vec<RowInputs> {
             RowInputs { row, inputs }
         })
         .collect()
-}
-
-/// The words of each form [`range_forms`] writes, in its order: each range
-/// pair, then each range sign twice, unspaced and spaced.
-fn range_rows(pairs: &[(Option<&str>, &str)]) -> Vec<String> {
-    let words = pairs
-        .iter()
-        .map(|&(lead, sep)| lead.map_or_else(|| sep.into(), |word| format!("{word} {sep}")));
-    let signs = HYPHENS
-        .into_iter()
-        .chain(DASHES)
-        .flat_map(|sign| [sign, sign].map(String::from));
-    words.chain(signs).collect()
 }
 
 /// Inputs from every row of every table of `language`, at least one a row,
@@ -424,7 +403,19 @@ pub fn table_inputs(language: Language) -> Vec<RowInputs> {
     let leading = |word: &str| vec![format!("{word} 1985")];
     let trailing = |word: &str| vec![format!("1985 {word}")];
     let ordinal = |word: &str| vec![format!("{word} {century}")];
-    let opens = open_phrases.iter().chain(open_postfixes);
+    let opens = open_templates(open_phrases, open_postfixes)
+        .into_iter()
+        .map(|template| {
+            let inputs = vec![template.parts("1985").concat()];
+            let row = template.phrase;
+            RowInputs { row, inputs }
+        });
+    let ranges = range_templates(range_pairs)
+        .into_iter()
+        .map(|[before, between]| RowInputs {
+            row: [before.trim(), between.trim()].join(" ").trim().into(),
+            inputs: vec![format!("{before}1914{between}1920")],
+        });
     [
         row_inputs(months.iter().map(|row| row.0), |month| {
             vec![format!("{month} 1985"), format!("12 {month} 1985")]
@@ -473,18 +464,11 @@ pub fn table_inputs(language: Language) -> Vec<RowInputs> {
             vec![date.into()]
         }),
         letter_inputs(edtf_letters),
-        row_forms(
-            opens.map(|row| row.0.join(" ")),
-            open_forms("1985", language),
-        ),
-        row_forms(
-            or_words.iter().copied().map(String::from),
-            or_forms("1914", "1920", language),
-        ),
-        row_forms(
-            range_rows(range_pairs),
-            range_forms("1914", "1920", language),
-        ),
+        row_inputs(or_words.iter().copied(), |word| {
+            vec![or_form("1914", word, "1920")]
+        }),
+        opens.collect(),
+        ranges.collect(),
     ]
     .concat()
 }
@@ -604,7 +588,7 @@ pub fn observe_range_forms(left: &str, right: &str, language: Language) -> Optio
         .into_iter()
         .all(|side| binds_within(side, Level::Range, lang) && one_date(side, language))
         .then(|| {
-            let forms = range_templates(lang)
+            let forms = range_templates(lang.range_pairs)
                 .into_iter()
                 .filter(|[before, between]| keeps_tokens(&[before, left, between, right], lang))
                 .map(|[before, between]| format!("{before}{left}{between}{right}"))
@@ -916,27 +900,25 @@ pub fn observe_open(operand: &str, language: Language) -> Option<OpenObservation
     }
     let (bare, qualifier) = unmarked(operand, lang);
     let alone = Answer::of(&normalize_with(&bare, opts)).strings();
-    let forms = open_templates(lang)
+    let forms = open_templates(lang.open_phrases, lang.open_postfixes)
         .into_iter()
         .filter(|template| keeps_tokens(&template.parts(operand), lang))
-        .map(|template| {
+        .filter_map(|template| {
+            let held_to = template.held_to.as_ref()?;
             let mut answers: Vec<Answer> = Vec::new();
             for reading in &alone {
-                let answer = Answer::of(&normalize_with(
-                    &format!("{} {reading}", template.held_to),
-                    opts,
-                ));
+                let answer = Answer::of(&normalize_with(&format!("{held_to} {reading}"), opts));
                 if !answers.contains(&answer) {
                     answers.push(answer);
                 }
             }
             let input = template.parts(operand).concat();
             let answer = Answer::of(&normalize_with(&input, opts));
-            OpenForm {
+            Some(OpenForm {
                 input,
                 answer,
                 over_readings: answers,
-            }
+            })
         })
         .collect();
     Some(OpenObservation { qualifier, forms })
@@ -1493,6 +1475,19 @@ mod planted {
     }
 
     #[test]
+    fn a_phrase_with_no_like_meaning_before_the_operand_is_still_a_row() {
+        let templates = open_templates(
+            &[(&["before"], Open::Before)],
+            &[(&["or", "later"], Open::OnOrAfter)],
+        );
+        let rows: Vec<_> = templates
+            .iter()
+            .map(|template| (template.phrase.as_str(), template.held_to.as_deref()))
+            .collect();
+        assert_eq!(rows, [("before", Some("before")), ("or later", None)]);
+    }
+
+    #[test]
     fn a_phrase_read_after_its_operand_is_held_to_its_meaning() {
         let observation = observe_open("1985", Language::English).expect("a date is an operand");
         assert!(observation.forms.contains(&OpenForm {
@@ -1500,11 +1495,12 @@ mod planted {
             answer: read(&["[1985..]"]),
             over_readings: vec![read(&["[1985..]"])],
         }));
+        let english = lang_for(Language::English);
         assert_eq!(
-            open_templates(lang_for(Language::English))
+            open_templates(english.open_phrases, english.open_postfixes)
                 .into_iter()
                 .filter(|template| template.after)
-                .map(|template| template.held_to)
+                .filter_map(|template| template.held_to)
                 .collect::<Vec<_>>(),
             ["on or after", "on or before", "on or after", "on or before"]
         );
