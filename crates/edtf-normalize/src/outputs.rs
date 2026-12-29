@@ -390,8 +390,8 @@ fn every_refusal_reason_is_in_the_record() {
 
 #[test]
 fn every_table_row_is_in_the_record() {
-    let inputs = inputs().expect("the fixtures read");
-    let (read, refused) = lines(&inputs);
+    let every = inputs().expect("the fixtures read");
+    let (read, refused) = lines(&every);
     let undated = NoMatchReason::ExplicitNoDate.name();
     let recorded: BTreeSet<(&str, &str)> = read
         .iter()
