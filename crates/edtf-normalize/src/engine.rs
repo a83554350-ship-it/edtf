@@ -322,8 +322,18 @@ fn is_interval(tokens: &[Token<'_>]) -> bool {
     edtf(tokens).is_some_and(|written| matches!(written.value, Edtf::Interval(_)))
 }
 
-/// Whether the last word of `tokens` ends with an EDTF interval.
-fn ends_with_interval(tokens: &[Token<'_>]) -> bool {
+/// Whether the last word of `tokens`, which end with a mark, ends with an
+/// EDTF interval that holds it.
+///
+/// EDTF ends with one mark at most, so only the first of several in a row can
+/// be the interval's. The word is searched for that one alone, once however
+/// many marks follow it.
+fn ends_with_marked_interval(tokens: &[Token<'_>]) -> bool {
+    if let [.., before, _] = tokens {
+        if matches!(before.kind, Kind::Symbol(_)) {
+            return false;
+        }
+    }
     let word = tokens.rsplit(Token::is_blank).next().unwrap_or_default();
     (0..word.len()).any(|at| word.get(at..).is_some_and(is_interval))
 }
@@ -351,7 +361,7 @@ fn read_expression<T, E>(
                 mark.kind = Kind::Word;
             }
         }
-        if let Ok(Some(found)) = read(&settled, said) {
+        if let Some(found) = read(&settled, said)? {
             return Ok(Some(found));
         }
     }
@@ -409,7 +419,7 @@ fn strip_qualifiers<'list, 'text>(
             }
         }
         if let [rest @ .., last] = kept {
-            let own = edge == EdgeMark::Interval && ends_with_interval(kept);
+            let own = edge == EdgeMark::Interval && ends_with_marked_interval(kept);
             if let (Kind::Symbol(symbol), false) = (&last.kind, own) {
                 merge(&mut q, *symbol);
                 kept = trimmed(rest);
