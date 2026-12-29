@@ -363,6 +363,41 @@ fn letter_inputs(letters: &[(char, char)]) -> Vec<RowInputs> {
         .collect()
 }
 
+/// Each ordinal suffix, with a century it is written in: an English one after
+/// a number it goes with, a Russian one before a noun it agrees with. The last
+/// suffix is feminine, and no century with a feminine noun reads (#525).
+const SUFFIXED_CENTURIES: [(&str, &str); 10] = [
+    ("st", "21st century"),
+    ("nd", "22nd century"),
+    ("rd", "23rd century"),
+    ("th", "19th century"),
+    ("-\u{439}", "19-\u{439} \u{432}\u{435}\u{43a}"),
+    (
+        "-\u{433}\u{43e}",
+        "19-\u{433}\u{43e} \u{432}\u{435}\u{43a}\u{430}",
+    ),
+    ("-\u{43c}", "19-\u{43c} \u{432}\u{435}\u{43a}\u{435}"),
+    (
+        "-\u{43e}\u{43c}",
+        "19-\u{43e}\u{43c} \u{432}\u{435}\u{43a}\u{435}",
+    ),
+    (
+        "-\u{435}",
+        "19-\u{435} \u{441}\u{442}\u{43e}\u{43b}\u{435}\u{442}\u{438}\u{435}",
+    ),
+    ("-\u{44f}", "19-\u{44f} \u{432}\u{435}\u{43a}"),
+];
+
+/// The century [`SUFFIXED_CENTURIES`] writes `suffix` in; none for a suffix
+/// it does not name.
+fn suffixed_centuries(suffix: &str) -> Vec<String> {
+    SUFFIXED_CENTURIES
+        .iter()
+        .filter(|&&(known, _)| known == suffix)
+        .map(|&(_, input)| input.into())
+        .collect()
+}
+
 /// Inputs from every row of every table of `language`, at least one a row,
 /// and one from every range sign. The language reads each, but for an
 /// explicit "no date" (N12).
@@ -422,9 +457,7 @@ pub fn table_inputs(language: Language) -> Vec<RowInputs> {
         }),
         row_inputs(seasons.iter().map(|row| row.0), leading),
         row_inputs(ordinal_words.iter().map(|row| row.0), ordinal),
-        row_inputs(ordinal_suffixes.iter().copied(), |suffix| {
-            vec![format!("19{suffix} {century}")]
-        }),
+        row_inputs(ordinal_suffixes.iter().copied(), suffixed_centuries),
         row_inputs(
             [approx_leading, uncertain_leading, noise_leading].concat(),
             leading,

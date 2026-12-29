@@ -154,12 +154,13 @@ hyphens and digits in ASCII, and then with its letters folded (N18).
   unit end at a hyphen that opens one of the language's number suffixes
   (any `ordinal_suffixes` or `decade_suffixes` entry starting with `-`,
   read from the tables): that hyphen is part of the number's token, so
-  "1000-11-й век" is `1000/10XX`, not the month `1000-11`. An ordinal
-  suffix marks its number as an ordinal and is not checked against the
-  number or the noun: "19nd century" and "19-я век" are `18XX`. Cyrillic х is
-  Roman ten as well as the suffix `-х` (N15), so "5-х век" is refused and
-  not read as the 5th to the 10th century; a range with a separator of its
-  own still reads ("5 - х век" → `04XX/09XX`). A hyphen
+  "1000-11-й век" is `1000/10XX`, not the month `1000-11`. A word of the
+  tables is read for its value, and neither its agreement with its
+  neighbours nor an ordinal suffix against its number is checked:
+  "12 августе 1985" is `1985-08-12`, and "19nd century" and "19-я век" are
+  `18XX`. Cyrillic х is Roman ten as well as the suffix `-х` (N15), so
+  "5-х век" is refused and not read as the 5th to the 10th century; a range
+  with a separator of its own still reads ("5 - х век" → `04XX/09XX`). A hyphen
   inside a word of the tables ("twenty-first") is part of that word. Every
   other hyphen is a token of its own, and each is a candidate; one that
   reads is the answer, and several that read give every split's readings,
