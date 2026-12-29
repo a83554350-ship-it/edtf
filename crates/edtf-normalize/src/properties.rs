@@ -309,10 +309,13 @@ pub struct RowInputs {
 }
 
 /// Each of `rows` with the inputs `forms` builds from it.
-fn row_inputs<Row: Into<String>>(
+fn row_inputs<Row>(
     rows: impl IntoIterator<Item = Row>,
     forms: impl Fn(&str) -> Vec<String>,
-) -> Vec<RowInputs> {
+) -> Vec<RowInputs>
+where
+    Row: Into<String>,
+{
     rows.into_iter()
         .map(|given| {
             let row = given.into();
@@ -334,12 +337,10 @@ fn row_forms(rows: impl IntoIterator<Item = String>, forms: Vec<String>) -> Vec<
 }
 
 /// Roman numerals of the 1st to the 99th century, each letter the lookalike
-/// the language has for it (N15), which between them hold every Roman digit.
-///
-/// 500 and 1000 are in no such numeral as it is usually written: they stand
-/// only where hundreds are taken from them.
-fn roman_numerals(lang: &Lang) -> [String; 5] {
-    ["xix", "xlv", "xc", "ccccxd", "cccccccccxm"].map(|latin| {
+/// the language has for it (N15), which between them hold every Roman digit
+/// such a numeral is written with: I, V, X, L and C.
+fn roman_numerals(lang: &Lang) -> [String; 3] {
+    ["xix", "xlv", "xc"].map(|latin| {
         latin
             .chars()
             .map(|letter| {
@@ -351,6 +352,36 @@ fn roman_numerals(lang: &Lang) -> [String; 5] {
             })
             .collect()
     })
+}
+
+/// EDTF with each lookalike letter in the place of the letter it stands for
+/// (N18).
+fn letter_inputs(letters: &[(char, char)]) -> Vec<RowInputs> {
+    letters
+        .iter()
+        .map(|&(lookalike, letter)| {
+            let row = String::from(lookalike);
+            let inputs = ["198X", "Y17E7", "1985-04-12T23:20:30Z"]
+                .into_iter()
+                .filter(|edtf| edtf.contains(letter))
+                .map(|edtf| edtf.replace(letter, &row))
+                .collect();
+            RowInputs { row, inputs }
+        })
+        .collect()
+}
+
+/// The words of each form [`range_forms`] writes, in its order: each range
+/// pair, then each range sign twice, unspaced and spaced.
+fn range_rows(pairs: &[(Option<&str>, &str)]) -> Vec<String> {
+    let words = pairs
+        .iter()
+        .map(|&(lead, sep)| lead.map_or_else(|| sep.into(), |word| format!("{word} {sep}")));
+    let signs = HYPHENS
+        .into_iter()
+        .chain(DASHES)
+        .flat_map(|sign| [sign, sign].map(String::from));
+    words.chain(signs).collect()
 }
 
 /// Inputs from every row of every table of `language`, at least one a row,
@@ -393,23 +424,7 @@ pub fn table_inputs(language: Language) -> Vec<RowInputs> {
     let leading = |word: &str| vec![format!("{word} 1985")];
     let trailing = |word: &str| vec![format!("1985 {word}")];
     let ordinal = |word: &str| vec![format!("{word} {century}")];
-    let pairs = range_pairs
-        .iter()
-        .map(|&(lead, sep)| lead.map_or_else(|| sep.into(), |word| format!("{word} {sep}")));
-    // `range_forms` writes each sign unspaced, then spaced.
-    let signs = HYPHENS
-        .into_iter()
-        .chain(DASHES)
-        .flat_map(|sign| [sign, sign].map(String::from));
     let opens = open_phrases.iter().chain(open_postfixes);
-    let letters = edtf_letters.iter().map(|&(lookalike, letter)| RowInputs {
-        row: lookalike.into(),
-        inputs: ["198X", "Y17E7", "1985-04-12T23:20:30Z"]
-            .into_iter()
-            .filter(|edtf| edtf.contains(letter))
-            .map(|edtf| edtf.replace(letter, &String::from(lookalike)))
-            .collect(),
-    });
     [
         row_inputs(months.iter().map(|row| row.0), |month| {
             vec![format!("{month} 1985"), format!("12 {month} 1985")]
@@ -457,7 +472,7 @@ pub fn table_inputs(language: Language) -> Vec<RowInputs> {
         row_inputs(implied_numeric_order.map(|_| "12.04.1985"), |date| {
             vec![date.into()]
         }),
-        letters.collect(),
+        letter_inputs(edtf_letters),
         row_forms(
             opens.map(|row| row.0.join(" ")),
             open_forms("1985", language),
@@ -466,7 +481,10 @@ pub fn table_inputs(language: Language) -> Vec<RowInputs> {
             or_words.iter().copied().map(String::from),
             or_forms("1914", "1920", language),
         ),
-        row_forms(pairs.chain(signs), range_forms("1914", "1920", language)),
+        row_forms(
+            range_rows(range_pairs),
+            range_forms("1914", "1920", language),
+        ),
     ]
     .concat()
 }
@@ -848,7 +866,8 @@ fn without_edge<'list, 'text>(
 }
 
 /// `operand` without the qualifiers at its edges, and what they say
-/// together. A text that is one EDTF value carries its own (N10).
+/// together. A text that is one EDTF value carries its own, and so does one
+/// that is left once a phrase's words are off (N10).
 fn unmarked(operand: &str, lang: &Lang) -> (String, Qualifier) {
     let tokens = lex(operand, lang);
     let mut kept = trimmed(&tokens);
@@ -2147,6 +2166,10 @@ mod planted {
             // One EDTF value carries its own, and so does a range's end.
             ("1914?/1918~", "1914?/1918~", false, false),
             ("1914 to circa 1918", "1914 to circa 1918", false, false),
+            // An interval's own mark is none of the phrase's.
+            ("the 1914/1918~", "1914/1918~", false, false),
+            ("circa 1914/1918?", "1914/1918?", false, true),
+            ("1914/1918 ~", "1914/1918", false, true),
             ("circa", "circa", false, false),
         ] {
             let said = Qualifier {
