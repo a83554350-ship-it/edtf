@@ -13,9 +13,10 @@
 //! edtf normalize <PROSE>...   print the EDTF of each prose date, as JSON
 //! ```
 //!
-//! Pass `-` (or pipe with no arguments) to read newline-separated
-//! inputs from stdin — handy for validating whole data files:
-//! `cut -f3 dates.tsv | edtf validate -`.
+//! A `-` among the inputs stands for the newline-separated inputs on
+//! stdin, read in its place; a second `-` adds nothing. With no inputs at
+//! all, stdin is read. Handy for validating whole data files:
+//! `cut -f3 dates.tsv | edtf validate -`. `relation` reads no stdin.
 //!
 //! A leading `--` after the command is skipped; inputs that begin with
 //! `-` need no `--`.
@@ -49,7 +50,9 @@ edtf \u{2014} EDTF (ISO 8601-2:2019 Annex A) validator, levels 0-2
 
 USAGE:
     edtf <COMMAND> [EXPR]...      operate on arguments
-    edtf <COMMAND> -              read newline-separated inputs from stdin
+    edtf <COMMAND> [EXPR]... - [EXPR]...
+                                  at '-', read newline-separated inputs
+                                  from stdin; a second '-' adds nothing
     edtf <COMMAND>                (with piped stdin) same as '-'
     edtf relation <A> <B>         compare exactly two expressions
     edtf normalize [OPTION]... [PROSE]...
@@ -117,14 +120,8 @@ fn run(
         ),
         Command::BadOption(error) => refuse(err, format_args!("edtf: {error}\n\n{USAGE}")),
         Command::Relation(rest) => relation(rest, out, err),
-        Command::Each(each, Inputs::Arguments(inputs)) => {
-            let mut ok = true;
-            for argument in inputs {
-                ok &= text(argument, err).is_some_and(|input| each.apply(input, out, err));
-            }
-            ok
-        }
-        Command::Each(each, Inputs::Stdin) => each_line(each, stdin, out, err),
+        Command::Each(each, []) => each_line(each, stdin, out, err),
+        Command::Each(each, inputs) => each_operand(each, inputs, stdin, out, err),
     };
     if ok {
         ExitCode::SUCCESS
@@ -139,23 +136,15 @@ enum Command<'args> {
     Help,
     /// `-V` or `--version`.
     Version,
-    /// A command applied to each input in turn.
-    Each(Each, Inputs<'args>),
+    /// A command applied to each input in turn, with its operands: an
+    /// input each, or `-` for the lines of stdin. None at all is stdin too.
+    Each(Each, &'args [OsString]),
     /// `relation`, with every argument after the command.
     Relation(&'args [OsString]),
     /// `normalize` with an option it cannot take, and why.
     BadOption(String),
     /// Anything else in the command's place.
     Unknown(&'args OsStr),
-}
-
-/// Where a per-input command finds its inputs.
-enum Inputs<'args> {
-    /// Newline-separated lines of stdin; an empty line is skipped.
-    Stdin,
-    /// The arguments, each an input verbatim; an empty one is an error,
-    /// and so is one that is not UTF-8.
-    Arguments(&'args [OsString]),
 }
 
 /// The commands that handle each input on its own.
@@ -192,27 +181,13 @@ impl<'args> Command<'args> {
             Some("from-julian") => Each::FromJulian,
             Some("normalize") => {
                 return match leading_options(after) {
-                    Ok((options, rest)) => {
-                        Self::Each(Each::Normalize(options), Inputs::parse(rest))
-                    }
+                    Ok((options, rest)) => Self::Each(Each::Normalize(options), operands(rest)),
                     Err(error) => Self::BadOption(error),
                 };
             }
             _ => return Self::Unknown(command),
         };
-        Self::Each(each, Inputs::parse(after))
-    }
-}
-
-impl<'args> Inputs<'args> {
-    /// Where the inputs are, from the arguments after the command and its
-    /// options.
-    fn parse(args: &'args [OsString]) -> Self {
-        match operands(args) {
-            [] => Self::Stdin,
-            [dash] if dash == "-" => Self::Stdin,
-            inputs => Self::Arguments(inputs),
-        }
+        Self::Each(each, operands(after))
     }
 }
 
@@ -356,8 +331,32 @@ fn text<'args>(argument: &'args OsStr, err: &mut impl Write) -> Option<&'args st
     decoded
 }
 
+/// Apply `each` to every operand in order: an input verbatim, or, at a `-`,
+/// the lines of `stdin`. The first `-` takes `stdin`, so a later one adds
+/// nothing. An empty operand is an error, and so is one that is not UTF-8.
+fn each_operand(
+    each: Each,
+    operands: &[OsString],
+    stdin: impl BufRead,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> bool {
+    let mut unread = Some(stdin);
+    let mut ok = true;
+    for operand in operands {
+        ok &= if operand == "-" {
+            unread
+                .take()
+                .is_none_or(|lines| each_line(each, lines, out, err))
+        } else {
+            text(operand, err).is_some_and(|input| each.apply(input, out, err))
+        };
+    }
+    ok
+}
+
 /// Apply `each` to every non-empty line of `stdin`. A read error (bytes
-/// that are not UTF-8, say) stops the run and fails it.
+/// that are not UTF-8, say) ends the reading and fails the run.
 fn each_line(each: Each, stdin: impl BufRead, out: &mut impl Write, err: &mut impl Write) -> bool {
     let mut ok = true;
     for read in stdin.lines() {
@@ -520,11 +519,15 @@ mod tests {
         ]
     }
 
-    /// Inputs that may follow a `--` marker: anything but a lone `-`,
-    /// which asks for stdin.
+    /// `texts` but a `-`, which as an operand is stdin and as a stdin line
+    /// is an input.
+    fn verbatim(texts: impl Strategy<Value = String>) -> impl Strategy<Value = String> {
+        texts.prop_filter("a `-` operand is stdin", |text| text != "-")
+    }
+
+    /// Inputs that may follow a `--` marker, each read as it stands.
     fn marked_inputs() -> impl Strategy<Value = Vec<String>> {
-        prop::collection::vec(input(), 1..6)
-            .prop_filter("a lone `-` reads stdin", |inputs| inputs != &["-"])
+        prop::collection::vec(verbatim(input()), 1..6)
     }
 
     /// Inputs that may be the arguments as they stand: also not led by
@@ -705,6 +708,32 @@ mod tests {
             prop_assert_eq!(marked, from_stdin);
         }
 
+        /// A `-` stands for the lines of stdin wherever it is: `before`,
+        /// `-`, `after` do exactly what `before`, the lines, `after` do,
+        /// with and without the marker.
+        #[test]
+        fn a_dash_is_the_lines_of_stdin_in_its_place(
+            cmd in command(),
+            marker in any::<bool>(),
+            before in prop::collection::vec(verbatim(input()), 0..4),
+            piped in prop::collection::vec(verbatim(input()), 0..4),
+            after in prop::collection::vec(verbatim(input()), 0..4),
+        ) {
+            let spliced = [before.as_slice(), &piped, &after].concat();
+            prop_assume!(
+                marker
+                    || !(leads_with_an_option(cmd, &spliced)
+                        || spliced.first().is_some_and(|first| first == "--"))
+            );
+            let dash = ["-".to_owned()];
+            let dashed = [before.as_slice(), &dash, &after].concat();
+            let lead: &[&str] = if marker { &["--"] } else { &[] };
+            prop_assert_eq!(
+                edtf(&argv(cmd, lead, &dashed), &lines(&piped)),
+                edtf(&argv(cmd, lead, &spliced), b"")
+            );
+        }
+
         /// `relation` skips the same marker before its two expressions.
         #[test]
         fn relation_drops_one_leading_double_dash(first in input(), second in input()) {
@@ -771,8 +800,7 @@ mod tests {
         /// input, and exits success exactly when it returns a value for all.
         #[test]
         fn from_julian_prints_what_calendars_returns(
-            inputs in prop::collection::vec(julian_input(), 1..6)
-                .prop_filter("a lone `-` reads stdin", |inputs| inputs != &["-"])
+            inputs in prop::collection::vec(verbatim(julian_input()), 1..6)
                 .prop_filter("a leading `--` is the marker", |inputs| {
                     inputs.first().is_some_and(|first| first != "--")
                 }),
@@ -835,6 +863,58 @@ mod tests {
                 prop_assert!(run.err.lines().any(|line| line.starts_with(": ")), "{}", run.err);
             }
         }
+    }
+
+    /// The case of #523: a `-` beside another input was read as a date.
+    #[test]
+    fn a_dash_beside_another_input_is_stdin() {
+        assert_eq!(
+            edtf(&["validate", "1985", "-"], b"1990\n"),
+            Ran {
+                success: true,
+                out: "1985: ok (level 0)\n1990: ok (level 0)\n".to_owned(),
+                err: String::new(),
+            }
+        );
+    }
+
+    /// Also where the first ended at a read error, with lines left behind it.
+    #[test]
+    fn a_second_dash_adds_nothing() {
+        for stdin in [&b"1990\n"[..], b"1990\n\xff\n1991\n"] {
+            for cmd in EACH {
+                assert_eq!(
+                    edtf(&[cmd, "1985", "-", "-"], stdin),
+                    edtf(&[cmd, "1985", "-"], stdin),
+                    "{cmd}"
+                );
+            }
+        }
+    }
+
+    /// The inputs after the `-` are still handled, as after any other
+    /// input that fails; the lines behind the error are not.
+    #[test]
+    fn a_read_error_fails_the_run_and_ends_stdin_alone() {
+        let run = edtf(&["canonical", "1985", "-", "1992"], b"1990\n\xff\n1991\n");
+        assert!(!run.success);
+        assert_eq!(run.out, "1985\n1990\n1992\n");
+        assert!(run.err.starts_with("edtf: stdin: "), "{}", run.err);
+        assert_eq!(run.err.lines().count(), 1, "{}", run.err);
+    }
+
+    /// A `-` that is not an operand of a list command is an expression,
+    /// and refused as one: on a line of stdin, and in `relation`.
+    #[test]
+    fn a_dash_elsewhere_is_an_expression() {
+        let refused = Ran {
+            success: false,
+            out: String::new(),
+            err: "-: invalid EDTF at offset 0: year must have exactly four digits (or X)\n"
+                .to_owned(),
+        };
+        assert_eq!(edtf(&["validate", "-"], b"-\n"), refused);
+        assert_eq!(edtf(&["relation", "-", "1985"], b"1990\n"), refused);
     }
 
     /// `tests/cli.rs` pins the same outputs through the real binary; these

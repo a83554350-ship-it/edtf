@@ -2,8 +2,7 @@
 
 Command-line EDTF (ISO 8601-2:2019 Annex A) toolbox over `edtf-core`:
 
-- `validate` — parse/validate expressions from arguments or stdin, with
-  positioned errors.
+- `validate` — parse/validate expressions, with positioned errors.
 - `canonical` — spec-preferred rendering.
 - `level` — minimum conformance level (0/1/2).
 - `info` — JSON summary of each input (kind, precision, bounds, flags).
@@ -19,6 +18,10 @@ $ edtf normalize "circa 1920"
 {"edtf":"1920~","input":"circa 1920","kind":"normalized","level":1,"notes":[]}
 $ cut -f3 dates.tsv | edtf normalize --lang=ru
 ```
+
+Every command but `relation` takes a list of inputs. A `-` among them
+stands for the lines of stdin, read in its place; with no inputs at all,
+stdin is read.
 
 `normalize` takes three options, before its first input:
 
