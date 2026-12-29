@@ -53,6 +53,20 @@ fn any_number_of_noise_words_is_dropped() {
     assert_normalized(&before_an_era, ru(), "-0043");
 }
 
+/// Taking marks off takes no longer for each than for the first: whether an
+/// interval holds the mark is asked once for all of them.
+#[test]
+fn any_number_of_marks_is_taken_off_in_bounded_time() {
+    let many = 30_000;
+    for marks in ["~".repeat(many), " ~".repeat(many)] {
+        let answer = answer_in_time(format!("the 1914/1918{marks}"));
+        assert!(
+            matches!(&answer, Ok(Outcome::Normalized(n)) if n.edtf == "1914~/1918~"),
+            "got {answer:?}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Roman numerals (Cyrillic lookalikes included, N15)
 
