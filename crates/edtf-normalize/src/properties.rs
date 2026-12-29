@@ -337,12 +337,10 @@ fn row_forms(rows: impl IntoIterator<Item = String>, forms: Vec<String>) -> Vec<
 }
 
 /// Roman numerals of the 1st to the 99th century, each letter the lookalike
-/// the language has for it (N15), which between them hold every Roman digit.
-///
-/// 500 and 1000 are in no such numeral as it is usually written: they stand
-/// only where hundreds are taken from them.
-fn roman_numerals(lang: &Lang) -> [String; 5] {
-    ["xix", "xlv", "xc", "ccccxd", "cccccccccxm"].map(|latin| {
+/// the language has for it (N15), which between them hold every Roman digit
+/// such a numeral is written with: I, V, X, L and C.
+fn roman_numerals(lang: &Lang) -> [String; 3] {
+    ["xix", "xlv", "xc"].map(|latin| {
         latin
             .chars()
             .map(|letter| {

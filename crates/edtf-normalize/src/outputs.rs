@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Century, Language, NoMatchReason, Note, NumericOrder, Options, Outcome, normalize_with,
-    properties::{LANGUAGES, table_inputs},
+    properties::{LANGUAGES, RowInputs, table_inputs},
 };
 use corpus::fixture;
 use record::{Generated, differences, repository, rewriting, write};
@@ -403,23 +403,24 @@ fn every_table_row_is_in_the_record() {
                 .map(|line| (line.lang, line.input)),
         )
         .collect();
+    let mut missing = Vec::new();
     for language in LANGUAGES {
-        for row in table_inputs(language) {
-            assert!(!row.inputs.is_empty(), "{language:?} {:?}", row.row);
-            for input in &row.inputs {
-                assert!(
-                    row.row.split(' ').all(|word| input.contains(word)),
-                    "{language:?} {:?} is not in {input:?}",
-                    row.row
-                );
-                assert!(
-                    recorded.contains(&(tag(language), input)),
-                    "{language:?} {:?}: {input:?} is not read",
-                    row.row
-                );
+        let lang = tag(language);
+        for RowInputs { row, inputs } in table_inputs(language) {
+            if inputs.is_empty() {
+                missing.push(format!("{lang} {row:?} has no input"));
+            }
+            for input in &inputs {
+                if !row.split(' ').all(|word| input.contains(word)) {
+                    missing.push(format!("{lang} {row:?} is not in {input:?}"));
+                }
+                if !recorded.contains(&(lang, input)) {
+                    missing.push(format!("{lang} {row:?}: {input:?} is not read"));
+                }
             }
         }
     }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 
 #[test]

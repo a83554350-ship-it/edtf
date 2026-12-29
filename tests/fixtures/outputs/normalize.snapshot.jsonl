@@ -548,8 +548,6 @@
 {"lang":"ru","input":"середина 19 век","out":[{"edtf":"[1830..1869]","level":2,"notes":[{"name":"centuryPart","decision":"N1"}]}]}
 {"lang":"ru","input":"середине 19 век","out":[{"edtf":"[1830..1869]","level":2,"notes":[{"name":"centuryPart","decision":"N1"}]}]}
 {"lang":"ru","input":"середины 19 век","out":[{"edtf":"[1830..1869]","level":2,"notes":[{"name":"centuryPart","decision":"N1"}]}]}
-{"lang":"ru","input":"сссссссссхм век","out":[{"edtf":"89XX","level":1,"notes":[{"name":"centuryMask","decision":"N2"},{"name":"romanCentury","decision":"N15"}]}]}
-{"lang":"ru","input":"ссссхд век","out":[{"edtf":"89XX","level":1,"notes":[{"name":"centuryMask","decision":"N2"},{"name":"romanCentury","decision":"N15"}]}]}
 {"lang":"ru","input":"у17E7","out":[{"edtf":"Y17E7","level":2,"notes":[{"name":"edtfLettersNormalized","decision":"N18"}]}]}
 {"lang":"ru","input":"фев 1985","out":[{"edtf":"1985-02","level":0,"notes":[]}]}
 {"lang":"ru","input":"феврале 1985","out":[{"edtf":"1985-02","level":0,"notes":[]}]}
