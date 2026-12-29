@@ -91,6 +91,11 @@ fn parse_options(options: Option<&str>) -> Option<Options> {
     let Some(raw) = options.filter(|s| !s.trim().is_empty()) else {
         return Some(Options::default());
     };
+    // Serde's derived struct reader accepts a JSON array by field order;
+    // the options contract requires a JSON object.
+    if !raw.trim_start().starts_with('{') {
+        return None;
+    }
     let parsed: NormalizeOptionsJson = serde_json::from_str(raw).ok()?;
     let language = match parsed.language.as_deref() {
         None | Some("en") => Language::English,
@@ -127,7 +132,7 @@ pub fn normalize_summary(input: &str, options: Option<&str>) -> Option<edtf_norm
 ///
 /// Always returns a value for valid options (a `noMatch` object with a
 /// `reason` when nothing can be produced); `undefined` only for invalid
-/// options — malformed JSON, unknown keys, or out-of-domain values. An
+/// options — malformed JSON, non-object JSON, unknown keys, or out-of-domain values. An
 /// empty/whitespace options string means defaults. See
 /// [`edtf_normalize::Summary`] for the object shape.
 #[wasm_bindgen]
@@ -304,6 +309,48 @@ mod tests {
         // A typo'd KEY must be an option error, not a silent default (a
         // misspelled "lang" would otherwise silently run English tables).
         assert!(normalize("около 1920", Some(String::from("{\"lang\":\"ru\"}"))).is_none());
+    }
+
+    #[test]
+    fn normalize_options_require_a_json_object() {
+        for invalid in [
+            r#"["ru","dayFirst",1900]"#,
+            r#"["ru"]"#,
+            "[]",
+            "[null,null,null]",
+            r#"  ["ru"]"#,
+            r#""ru""#,
+            "123",
+            "true",
+            "false",
+            "null",
+            "not json",
+            "{",
+            "{} []",
+            "{} 1",
+            r#"{"language":"en","language":"ru"}"#,
+            r#"{"language":"tlh","language":"ru"}"#,
+            r#"{"locale":"ru"}"#,
+            r#"{"lang":"ru"}"#,
+        ] {
+            assert_eq!(
+                normalize("12/04/1985", Some(String::from(invalid))),
+                None,
+                "expected option error for {invalid}"
+            );
+        }
+
+        for defaults in [None, Some(""), Some("   "), Some("{}"), Some("  {}  ")] {
+            let out = normalize("12/04/1985", defaults.map(str::to_owned)).expect("valid options");
+            assert!(out.contains("\"kind\":\"ambiguous\""), "{out}");
+        }
+
+        let padded_ru = normalize(
+            "около 1920 г.",
+            Some(String::from("  {\"language\":\"ru\"}  ")),
+        )
+        .expect("valid padded options object");
+        assert!(padded_ru.contains("\"edtf\":\"1920~\""), "{padded_ru}");
     }
 
     #[test]
