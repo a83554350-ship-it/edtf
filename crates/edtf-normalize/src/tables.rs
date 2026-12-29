@@ -125,8 +125,9 @@ impl Lang {
     /// `folded` as a Roman numeral, 1 to 99 ("xix" → 19), where the
     /// language writes centuries in them (N15).
     ///
-    /// It is read by its form: a tens part, then a ones part, at least one
-    /// of them. The language's lookalike letters are read as the letters
+    /// It is read by its form: a tens part, then a ones part. With neither
+    /// it is empty, as no token is, and the value is 0, which is no
+    /// century. The language's lookalike letters are read as the letters
     /// they stand for: Russian sources routinely type "ХІХ век" with
     /// Cyrillic Х.
     pub(crate) fn roman_numeral(&self, folded: &str) -> Option<u32> {
@@ -136,9 +137,7 @@ impl Lang {
         let latin: String = folded.chars().map(|c| self.roman_letter(c)).collect();
         // No tens part holds an i or a v, and every ones part starts with one.
         let (tens, ones) = latin.split_at(latin.find(['i', 'v']).unwrap_or(latin.len()));
-        roman_tens(tens)?
-            .checked_add(roman_ones(ones)?)
-            .filter(|&value| value > 0)
+        roman_tens(tens)?.checked_add(roman_ones(ones)?)
     }
 
     /// `letter` as a Roman numeral writes it: a lookalike as the Latin
