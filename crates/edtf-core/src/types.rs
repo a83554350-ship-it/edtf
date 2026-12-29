@@ -21,7 +21,7 @@ use core::{error::Error, fmt, str::FromStr};
 use serde::de::Error as _;
 
 use crate::{
-    bounds::{BoundDate, completion_span, month_candidates_of},
+    bounds::{BoundDate, completion_span},
     parser,
 };
 
@@ -560,7 +560,8 @@ impl Date {
     /// without significant digits has months, and a month is 01-12, a sub-year
     /// code 21-41, or a mask matching some calendar month (D14).
     ///
-    /// The parser asks this first, to place a month error at the month.
+    /// The parser asks this of a refused date, to place a month error at the
+    /// month.
     ///
     /// # Errors
     ///
@@ -582,7 +583,9 @@ impl Date {
             Some(v) if !((1..=12).contains(&v) || (21..=41).contains(&v)) => {
                 Err(ValueError::new(ValueError::MONTH_RANGE))
             }
-            None if month_candidates_of(m).is_empty() => {
+            // Any ones digit ends some month's number, but only 0 and 1
+            // begin one.
+            None if matches!(m.digits, [Some(2..), _]) => {
                 Err(ValueError::new(ValueError::MONTH_MASK))
             }
             _ => Ok(()),

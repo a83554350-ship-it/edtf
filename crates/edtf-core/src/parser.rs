@@ -91,15 +91,8 @@ impl<'input> Cur<'input> {
         self.rest.first().copied()
     }
 
-    /// Consume and return the next byte.
-    fn bump(&mut self) -> Option<u8> {
-        let (byte, rest) = self.rest.split_first()?;
-        self.rest = rest;
-        Some(*byte)
-    }
-
     /// Consume the next byte if it is `c`; report whether it was.
-    fn eat(&mut self, c: u8) -> bool {
+    const fn eat(&mut self, c: u8) -> bool {
         match self.rest {
             [first, rest @ ..] if *first == c => {
                 self.rest = rest;
@@ -163,17 +156,18 @@ impl<'input> Cur<'input> {
     }
 
     /// Consume `N` characters, each a digit or `X` (`None`), or refuse with
-    /// `message` at the last character read.
+    /// `message` at the first that is neither, or at the last character of
+    /// an input that ends before it has `N`.
     fn take_masked<const N: usize>(
         &mut self,
         message: &'static str,
     ) -> Result<[Option<u8>; N], ParseError> {
         let mut slots = [None; N];
         for slot in &mut slots {
-            let byte = self.bump();
-            *slot = byte.and_then(digit_value);
-            if slot.is_none() && byte != Some(b'X') {
-                return Err(err(self.pos().saturating_sub(1), message));
+            *slot = self.take_digit();
+            if slot.is_none() && !self.eat(b'X') {
+                let last = self.end.saturating_sub(1);
+                return Err(err(self.pos().min(last), message));
             }
         }
         Ok(slots)
@@ -181,18 +175,19 @@ impl<'input> Cur<'input> {
 
     /// Consume an `S<digits>` significant-digit suffix onto `year`, if one is
     /// present. A missing count is a count of zero, which no year admits.
-    fn take_significant_digits(&mut self, year: Year) -> Result<Year, ParseError> {
+    fn take_significant_digits(&mut self, year: &mut Year) -> Result<(), ParseError> {
         let marker = self.pos();
-        if !self.eat(b'S') {
-            return Ok(year);
+        if self.eat(b'S') {
+            let count_off = self.pos();
+            let count = self.take_number()?.unwrap_or(0);
+            *year = year
+                .with_significant_digits(u32::try_from(count).unwrap_or(u32::MAX))
+                .map_err(|e| {
+                    let masked = e.message() == ValueError::SIGNIFICANT_MASKED;
+                    at(e, if masked { marker } else { count_off })
+                })?;
         }
-        let count_off = self.pos();
-        let count = self.take_number()?.unwrap_or(0);
-        year.with_significant_digits(u32::try_from(count).unwrap_or(u32::MAX))
-            .map_err(|e| {
-                let masked = e.message() == ValueError::SIGNIFICANT_MASKED;
-                at(e, if masked { marker } else { count_off })
-            })
+        Ok(())
     }
 }
 
@@ -217,12 +212,12 @@ fn parse_date_at(s: &str, base: usize) -> Result<Date, ParseError> {
     let negative = c.eat(b'-');
     let year_off = c.pos();
     let digits = c.take_masked("year must have exactly four digits (or X)")?;
-    let written = Year::new(YearKind::Standard { negative, digits }).map_err(|e| {
+    let mut year = Year::new(YearKind::Standard { negative, digits }).map_err(|e| {
         // A sign that makes no year is reported at the sign itself.
         let signed_zero = e.message() == ValueError::NEGATIVE_ZERO;
         at(e, if signed_zero { sign_off } else { year_off })
     })?;
-    let year = c.take_significant_digits(written)?;
+    c.take_significant_digits(&mut year)?;
 
     // Optional trailing qualifier (group: year, or complete if year-only).
     year_qual.merge(c.take_qualifier());
@@ -362,8 +357,8 @@ fn parse_prefixed_year(mut c: Cur<'_>) -> Result<Date, ParseError> {
     } else {
         YearKind::Big { value: signed }
     };
-    let written = Year::new(kind).map_err(|e| at(e, value_off))?;
-    let year = c.take_significant_digits(written)?;
+    let mut year = Year::new(kind).map_err(|e| at(e, value_off))?;
+    c.take_significant_digits(&mut year)?;
     let qualifier = c.take_qualifier();
     if !c.eof() {
         return Err(c.fail(ValueError::Y_YEAR_ONLY));
@@ -570,30 +565,22 @@ fn parse_set_element(whole: &str, element: &str) -> Result<SetElement, ParseErro
     }
     let from = parse_date_at(start, base)?;
     let to = parse_date_at(end, end_off)?;
-    SetRange::new(from, to)
-        .map(SetElement::Range)
-        .map_err(|e| {
-            // A range of the start alone breaks only the start's own rules
-            // (D27), which are asked first: a start that breaks one is what
-            // was refused.
-            let start_refused = SetRange::new(from, from).is_err();
-            at(e, if start_refused { base } else { end_off })
-        })
+    SetRange::new(from, to).map(SetElement::Range).map_err(|e| {
+        // A range of the start alone breaks only the start's own rules
+        // (D27), which are asked first: a start that breaks one is what
+        // was refused.
+        let start_refused = SetRange::new(from, from).is_err();
+        at(e, if start_refused { base } else { end_off })
+    })
 }
-
-// ------------------------------------------------------------ guard tests
-//
-// The parser's own callers already exclude the inputs below, so these
-// defensive arms are unreachable through `parse`. They are the contract for
-// misuse of the private entry points — a positioned error, never a silent
-// wrong answer — and only a white-box test can pin it.
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Every caller filters empty slices first; the fallback must still be a
-    /// positioned error rather than an index panic on the first byte.
+    /// Every caller refuses an empty slice first, with its own message, so
+    /// no input reaches this arm: it is the contract for misuse of the
+    /// private function, a positioned error and never a silent wrong answer.
     #[test]
     fn empty_date_slice_errors_at_its_base_offset() {
         let e = parse_date_at("", 7).expect_err("the input is refused");
@@ -652,6 +639,28 @@ mod tests {
         assert_err("1985\t", "whitespace is not allowed", 4);
     }
 
+    /// A character outside ASCII is reported where it stands, and before a
+    /// space, on whichever side of it the space is.
+    #[test]
+    fn a_character_outside_ascii_is_reported_before_whitespace() {
+        let ascii = "EDTF permits ASCII characters only";
+        assert_err("1985\u{e9}", ascii, 4);
+        assert_err("19 5\u{e9}", ascii, 4);
+        assert_err("19\u{e9}5 ", ascii, 2);
+    }
+
+    /// A character that is neither a digit nor `X` is reported where it
+    /// stands, and an input that ends too soon at its last character.
+    #[test]
+    fn a_short_or_foreign_component_is_reported_at_its_character() {
+        let year = "year must have exactly four digits (or X)";
+        assert_err("a985", year, 0);
+        assert_err("19a5", year, 2);
+        assert_err("198", year, 2);
+        assert_err("-", year, 0);
+        assert_err("1985-0a", "month must be two digits (or X)", 6);
+    }
+
     /// Error offsets inside a date are absolute: each component's position is
     /// added to the slice's base, so a date that is not the whole input (an
     /// interval end, a set element) reports where it really sits.
@@ -675,6 +684,18 @@ mod tests {
         assert_err("1985-X4-31", ValueError::DAY_RANGE, 8);
         assert_err("XXX1-02-29", ValueError::DAY_RANGE, 8);
         parse("XXX4-02-29").expect("a year ending in 4 can be leap");
+    }
+
+    /// A masked month matches a calendar month (D14) for any ones digit, and
+    /// for a tens digit of 0 or 1 only.
+    #[test]
+    fn a_masked_month_needs_a_calendar_tens_digit() {
+        for month in ["0X", "1X", "X0", "X9", "XX"] {
+            let input = ["1985-", month].concat();
+            parse(&input).expect(&input);
+        }
+        assert_err("1985-2X", ValueError::MONTH_MASK, 5);
+        assert_err("1985-9X", ValueError::MONTH_MASK, 5);
     }
 
     /// A zero, however many digits write it, breaks its own rule: it is too
@@ -784,6 +805,11 @@ mod tests {
             "set range endpoints cannot be qualified",
             12,
         );
+        // A start that breaks a rule of its own is where the error sits,
+        // whether or not the end breaks one too.
+        let qualified = "set range endpoints cannot be qualified";
+        assert_err("{1980,1985~..1986}", qualified, 6);
+        assert_err("{1980,1985~..1986~}", qualified, 6);
         assert_err(
             "{1980,1985..1986-01}",
             "set range endpoints must share precision",
