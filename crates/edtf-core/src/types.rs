@@ -247,13 +247,16 @@ impl Year {
     pub fn new(kind: YearKind) -> Result<Self, ValueError> {
         let value = match kind {
             YearKind::Standard { negative, digits } => {
-                if digits.iter().flatten().any(|d| *d > 9) {
-                    return Err(ValueError::new(ValueError::YEAR_DIGIT));
-                }
                 // Four digits fit `i64`, so only an `X` leaves no magnitude.
-                let magnitude = digits.iter().try_fold(0_i64, |leading, digit| {
-                    leading.checked_mul(10)?.checked_add(i64::from((*digit)?))
-                });
+                let mut magnitude = Some(0_i64);
+                for digit in &digits {
+                    if digit.is_some_and(|d| d > 9) {
+                        return Err(ValueError::new(ValueError::YEAR_DIGIT));
+                    }
+                    magnitude = magnitude.zip(*digit).and_then(|(leading, d)| {
+                        leading.checked_mul(10)?.checked_add(i64::from(d))
+                    });
+                }
                 match (negative, magnitude) {
                     (false, _) => magnitude,
                     (true, None) => return Err(ValueError::new(ValueError::NEGATIVE_MASKED)),
