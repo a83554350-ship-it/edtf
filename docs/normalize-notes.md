@@ -510,6 +510,10 @@ hyphens and digits in ASCII, and then with its letters folded (N18).
   drives the same checks over arbitrary input. The constructive tests
   live there too: for every century 2 to 20, century parts partition
   ISO's century exactly as one-of ranges, and BC arithmetic.
+- `src/outputs.rs` — the outputs record (`tests/fixtures/outputs/`): what
+  every row of every language's tables reads as, with the inputs no row
+  yields from `tests/fixtures/natlang/normalize-inputs.json`. Every note,
+  refusal reason, table row and option is in it, each held by a test.
 - `tests/oracle.rs` over
   `tests/fixtures/natlang/python-edtf-natlang.json` — the python-edtf
   corpus, bucketed: `agreements` (enforced equal), `divergences` (enforced
